@@ -628,6 +628,7 @@
 					etspi-drdyPin = <&tlmm 0x3d 0x0>;
 					etspi-chipid = "ET523";
 					etspi-orient = <0x2>;
+					etspi-position = "53.05,13.95";
 				};
 
 				sec_pa_thermistor: sec_thermistor@2 {
