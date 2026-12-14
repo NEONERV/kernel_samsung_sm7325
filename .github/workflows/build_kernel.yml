@@ -134,7 +134,7 @@ jobs:
           body_path: version.txt
           tag_name: "${{ needs.prepare.outputs.release_ts }}"
           target_commitish: ${{ needs.prepare.outputs.kernel_sha }}
-          name: "UN1CA-sm7325-${{ needs.prepare.outputs.release_ts }}"
+          name: "NERV-sm7325-${{ needs.prepare.outputs.release_ts }}"
           files: |
             artifacts/Image-*
             artifacts/dtbo-*.img
