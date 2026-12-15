@@ -700,6 +700,7 @@ struct synaptics_ts_data {
 
 	u8 touch_opmode;
 	u8 scan_mode;
+	u16 refresh_rate;
 
 	bool support_immediate_cmd;
 	bool do_set_up_report;

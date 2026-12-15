@@ -3630,7 +3630,12 @@ static void set_scan_rate(void *device_data)
 		sec->cmd_state = SEC_CMD_STATUS_FAIL;
 	} else {
 		/* R9 model not use vsycn mode */
-		mode = sec->cmd_param[0];
+		if (ts->plat_data->support_refresh_rate_mode) {
+			u16 base = ts->refresh_rate ? ts->refresh_rate : (1 << 8);
+			mode = sec->cmd_param[0] ? ((base & 0xff00) | sec->cmd_param[0]) : base;
+		} else {
+			mode = sec->cmd_param[0];
+		}
 
 		ret = synaptics_ts_set_dynamic_config(ts, DC_SET_SCANRATE, mode);
 		if (ret < 0) {
@@ -3685,6 +3690,8 @@ static void refresh_rate_mode(void *device_data)
 			/* 60hz */
 			mode = 0 | (1 << 8);
 		}
+
+		ts->refresh_rate = mode;
 
 		ret = synaptics_ts_set_dynamic_config(ts, DC_SET_SCANRATE, mode);
 		if (ret < 0) {
