@@ -733,6 +733,8 @@ void synaptics_ts_reinit(void *data)
 		synaptics_ts_low_sensitivity_mode_enable(ts, ts->plat_data->low_sensitivity_mode);
 	if (ts->plat_data->charger_flag)
 		synaptics_ts_set_charger_mode(&ts->client->dev, ts->plat_data->charger_flag);
+	if (ts->plat_data->support_refresh_rate_mode && ts->refresh_rate)
+		synaptics_ts_set_dynamic_config(ts, DC_SET_SCANRATE, ts->refresh_rate);
 }
 
 /**
