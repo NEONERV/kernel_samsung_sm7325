@@ -7,7 +7,7 @@ on:
         description: 'Kernel branch/tag/commit'
         type: string
         required: true
-        default: 'sixteen'
+        default: 'seventeen'
       release:
         description: 'Upload release'
         type: boolean
@@ -19,9 +19,11 @@ on:
         required: false
 
 env:
-  # Clang 23.0.1
-  CLANG_COMMIT: 131f4e02e5889bfd7611eb0f3aad048efa7aed81
-  CLANG_VERSION: clang-r614150
+  CLANG_COMMIT: f1968cd2a867012b7c64ed58bd8c5d7a2372ecc3
+  CLANG_VERSION: clang-r639965
+  TZ: Asia/Tokyo
+  KBUILD_BUILD_USER: MAGI
+  KBUILD_BUILD_HOST: NERV_CI
 
 jobs:
   prepare:
@@ -134,7 +136,7 @@ jobs:
           body_path: version.txt
           tag_name: "${{ needs.prepare.outputs.release_ts }}"
           target_commitish: ${{ needs.prepare.outputs.kernel_sha }}
-          name: "UN1CA-sm7325-${{ needs.prepare.outputs.release_ts }}"
+          name: "NERV-sm7325-${{ needs.prepare.outputs.release_ts }}"
           files: |
             artifacts/Image-*
             artifacts/dtbo-*.img

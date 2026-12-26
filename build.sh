@@ -49,6 +49,10 @@ if [ ! -x "$LLVM_DIR/bin/clang" ]; then
 fi
 
 export PATH="$LLVM_DIR/bin:$PATH"
+export TZ="Asia/Tokyo"
+export KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:-$(LC_ALL=C TZ=Asia/Tokyo date)}"
+export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-MAGI}"
+export KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-NERV_CI}"
 
 MAKE_ARGS=(
     -C "$KERNEL_DIR"

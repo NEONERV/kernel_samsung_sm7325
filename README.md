@@ -1,14 +1,14 @@
-# UN1CA kernel CI for Snapdragon 778G devices
+# NERV kernel CI for Snapdragon 778G devices
 
-Build scripts and GitHub Actions CI for the Snapdragon 778G devices (Galaxy A52s 5G, Galaxy A73 5G, Galaxy M52 5G) default kernel of UN1CA.
+Build scripts and GitHub Actions CI for the Snapdragon 778G devices (Galaxy A52s 5G, Galaxy A73 5G, Galaxy M52 5G) default kernel of (NEO)NERV.
 
-The kernel source lives on the `sixteen` branch of this repository.
+The kernel source lives on the `seventeen` branch of this repository.
 
 ## CI
 
 Run the **Build kernel** workflow from the Actions tab:
 
-- `kernel_ref`: kernel branch/tag/commit to build (default: `sixteen`)
+- `kernel_ref`: kernel branch/tag/commit to build (default: `seventeen`)
 - `release`: upload the images to a new GitHub Release
 - `changelog`: optional release notes
 
@@ -25,7 +25,7 @@ Release assets, per target:
 ## Local build
 
 ```sh
-git clone -b sixteen https://github.com/UN1CA/kernel_samsung_sm7325 kernel
+git clone -b seventeen https://github.com/NEONERV/kernel_samsung_sm7325 kernel
 ./build.sh <a52sxq|a73xq|m52xq>
 ```
 
