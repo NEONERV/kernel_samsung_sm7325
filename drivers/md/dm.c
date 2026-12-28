@@ -144,6 +144,7 @@ EXPORT_SYMBOL_GPL(dm_bio_get_target_bio_nr);
 #define DMF_DEFERRED_REMOVE 6
 #define DMF_SUSPENDED_INTERNALLY 7
 #define DMF_POST_SUSPENDING 8
+#define DMF_DISK_ADDED 9
 
 #define DM_NUMA_NODE NUMA_NO_NODE
 static int dm_numa_node = DM_NUMA_NODE;
@@ -1845,10 +1846,17 @@ static void cleanup_mapped_device(struct mapped_device *md)
 	}
 
 	if (md->disk) {
+		bool disk_added = test_bit(DMF_DISK_ADDED, &md->flags);
+
 		spin_lock(&_minor_lock);
 		md->disk->private_data = NULL;
 		spin_unlock(&_minor_lock);
-		del_gendisk(md->disk);
+		if (dm_get_md_type(md) != DM_TYPE_NONE)
+			dm_sysfs_exit(md);
+		if (disk_added && (md->disk->flags & GENHD_FL_UP))
+			del_gendisk(md->disk);
+		if (!disk_added)
+			md->disk->queue = NULL;
 		put_disk(md->disk);
 	}
 
@@ -1955,15 +1963,10 @@ static struct mapped_device *alloc_dev(int minor)
 			goto bad;
 	}
 
-	add_disk_no_queue_reg(md->disk);
 	format_dev_t(md->name, MKDEV(_major, minor));
 
 	md->wq = alloc_workqueue("kdmflush", WQ_MEM_RECLAIM, 0);
 	if (!md->wq)
-		goto bad;
-
-	md->bdev = bdget_disk(md->disk, 0);
-	if (!md->bdev)
 		goto bad;
 
 	r = dm_stats_init(&md->stats);
@@ -2166,18 +2169,11 @@ static struct dm_table *__unbind(struct mapped_device *md)
  */
 int dm_create(int minor, struct mapped_device **result)
 {
-	int r;
 	struct mapped_device *md;
 
 	md = alloc_dev(minor);
 	if (!md)
 		return -ENXIO;
-
-	r = dm_sysfs_init(md);
-	if (r) {
-		free_dev(md);
-		return r;
-	}
 
 	*result = md;
 	return 0;
@@ -2395,9 +2391,9 @@ static void dm_init_congested_fn(struct mapped_device *md)
  */
 int dm_setup_md_queue(struct mapped_device *md, struct dm_table *t)
 {
-	int r;
+	enum dm_queue_mode type = dm_table_get_type(t);
 	struct queue_limits limits;
-	enum dm_queue_mode type = dm_get_md_type(md);
+	int r;
 
 	switch (type) {
 	case DM_TYPE_REQUEST_BASED:
@@ -2430,9 +2426,37 @@ int dm_setup_md_queue(struct mapped_device *md, struct dm_table *t)
 	}
 
 	dm_table_set_restrictions(t, md->queue, &limits);
-	blk_register_queue(md->disk);
 
+	add_disk_no_queue_reg(md->disk);
+	set_bit(DMF_DISK_ADDED, &md->flags);
+
+	md->bdev = bdget_disk(md->disk, 0);
+	if (!md->bdev) {
+		del_gendisk(md->disk);
+		return -ENOMEM;
+	}
+
+	r = blk_register_queue(md->disk);
+	if (r) {
+		DMERR("Cannot register queue for mapped device");
+		goto err_cleanup_disk;
+	}
+
+	r = dm_sysfs_init(md);
+	if (r) {
+		DMERR("Cannot initialize dm sysfs");
+		dm_sysfs_exit(md);
+		goto err_cleanup_disk;
+	}
+
+	md->type = type;
 	return 0;
+
+err_cleanup_disk:
+	del_gendisk(md->disk);
+	bdput(md->bdev);
+	md->bdev = NULL;
+	return r;
 }
 
 struct mapped_device *dm_get_md(dev_t dev)
@@ -2537,7 +2561,6 @@ static void __dm_destroy(struct mapped_device *md, bool wait)
 		DMWARN("%s: Forcibly removing mapped_device still in use! (%d users)",
 		       dm_device_name(md), atomic_read(&md->holders));
 
-	dm_sysfs_exit(md);
 	dm_table_destroy(__unbind(md));
 	free_dev(md);
 }
@@ -2709,6 +2732,9 @@ static int lock_fs(struct mapped_device *md)
 	int r;
 
 	WARN_ON(md->frozen_sb);
+
+	if (!md->bdev)
+		return 0;
 
 	md->frozen_sb = freeze_bdev(md->bdev);
 	if (IS_ERR(md->frozen_sb)) {
