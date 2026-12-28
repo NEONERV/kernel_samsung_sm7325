@@ -218,6 +218,7 @@ struct gendisk {
 	int flags;
 	struct rw_semaphore lookup_sem;
 	struct kobject *slave_dir;
+	struct list_head slave_bdevs;
 
 	struct timer_rand_state *random;
 	atomic_t sync_io;		/* RAID */

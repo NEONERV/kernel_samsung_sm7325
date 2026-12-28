@@ -1251,8 +1251,9 @@ EXPORT_SYMBOL(bd_abort_claiming);
 #ifdef CONFIG_SYSFS
 struct bd_holder_disk {
 	struct list_head	list;
-	struct gendisk		*disk;
+	struct block_device	*bdev;
 	int			refcnt;
+	bool			linked;
 };
 
 static struct bd_holder_disk *bd_find_holder_disk(struct block_device *bdev,
@@ -1260,8 +1261,8 @@ static struct bd_holder_disk *bd_find_holder_disk(struct block_device *bdev,
 {
 	struct bd_holder_disk *holder;
 
-	list_for_each_entry(holder, &bdev->bd_holder_disks, list)
-		if (holder->disk == disk)
+	list_for_each_entry(holder, &disk->slave_bdevs, list)
+		if (holder->bdev == bdev)
 			return holder;
 	return NULL;
 }
@@ -1274,6 +1275,30 @@ static int add_symlink(struct kobject *from, struct kobject *to)
 static void del_symlink(struct kobject *from, struct kobject *to)
 {
 	sysfs_remove_link(from, kobject_name(to));
+}
+
+static int __link_disk_holder(struct block_device *bdev, struct gendisk *disk)
+{
+	struct kobject *bdev_kobj = &part_to_dev(bdev->bd_part)->kobj;
+	int ret;
+
+	ret = add_symlink(disk->slave_dir, bdev_kobj);
+	if (ret)
+		return ret;
+	ret = add_symlink(bdev->bd_part->holder_dir, &disk_to_dev(disk)->kobj);
+	if (ret)
+		del_symlink(disk->slave_dir, bdev_kobj);
+	return ret;
+}
+
+static void __unlink_disk_holder(struct block_device *bdev,
+				 struct gendisk *disk)
+{
+	if (disk->slave_dir && bdev->bd_part)
+		del_symlink(disk->slave_dir, &part_to_dev(bdev->bd_part)->kobj);
+	if (bdev->bd_part && bdev->bd_part->holder_dir)
+		del_symlink(bdev->bd_part->holder_dir,
+			    &disk_to_dev(disk)->kobj);
 }
 
 /**
@@ -1309,16 +1334,22 @@ int bd_link_disk_holder(struct block_device *bdev, struct gendisk *disk)
 	struct bd_holder_disk *holder;
 	int ret = 0;
 
-	mutex_lock(&bdev->bd_mutex);
+	down_write(&disk->lookup_sem);
 
 	WARN_ON_ONCE(!bdev->bd_holder);
 
 	/* FIXME: remove the following once add_disk() handles errors */
-	if (WARN_ON(!disk->slave_dir || !bdev->bd_part->holder_dir))
+	if (WARN_ON(!bdev->bd_part || !bdev->bd_part->holder_dir))
 		goto out_unlock;
 
 	holder = bd_find_holder_disk(bdev, disk);
 	if (holder) {
+		if (!holder->linked && disk->slave_dir) {
+			ret = __link_disk_holder(bdev, disk);
+			if (ret)
+				goto out_unlock;
+			holder->linked = true;
+		}
 		holder->refcnt++;
 		goto out_unlock;
 	}
@@ -1330,34 +1361,66 @@ int bd_link_disk_holder(struct block_device *bdev, struct gendisk *disk)
 	}
 
 	INIT_LIST_HEAD(&holder->list);
-	holder->disk = disk;
+	holder->bdev = bdev;
 	holder->refcnt = 1;
 
-	ret = add_symlink(disk->slave_dir, &part_to_dev(bdev->bd_part)->kobj);
-	if (ret)
-		goto out_free;
+	if (disk->slave_dir) {
+		ret = __link_disk_holder(bdev, disk);
+		if (ret) {
+			kfree(holder);
+			goto out_unlock;
+		}
+		holder->linked = true;
+	}
 
-	ret = add_symlink(bdev->bd_part->holder_dir, &disk_to_dev(disk)->kobj);
-	if (ret)
-		goto out_del;
+	list_add(&holder->list, &disk->slave_bdevs);
 	/*
 	 * bdev could be deleted beneath us which would implicitly destroy
 	 * the holder directory.  Hold on to it.
 	 */
 	kobject_get(bdev->bd_part->holder_dir);
-
-	list_add(&holder->list, &bdev->bd_holder_disks);
-	goto out_unlock;
-
-out_del:
-	del_symlink(disk->slave_dir, &part_to_dev(bdev->bd_part)->kobj);
-out_free:
-	kfree(holder);
 out_unlock:
-	mutex_unlock(&bdev->bd_mutex);
+	up_write(&disk->lookup_sem);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(bd_link_disk_holder);
+
+int bd_register_pending_holders(struct gendisk *disk)
+{
+	struct bd_holder_disk *holder;
+	int ret = 0;
+
+	down_write(&disk->lookup_sem);
+	if (!disk->slave_dir) {
+		ret = -ENXIO;
+		goto out_unlock;
+	}
+	list_for_each_entry(holder, &disk->slave_bdevs, list) {
+		if (holder->linked)
+			continue;
+		if (WARN_ON(!holder->bdev->bd_part ||
+			    !holder->bdev->bd_part->holder_dir)) {
+			ret = -ENXIO;
+			goto out_undo;
+		}
+		ret = __link_disk_holder(holder->bdev, disk);
+		if (ret)
+			goto out_undo;
+		holder->linked = true;
+	}
+	up_write(&disk->lookup_sem);
+	return 0;
+
+out_undo:
+	list_for_each_entry_continue_reverse(holder, &disk->slave_bdevs, list) {
+		__unlink_disk_holder(holder->bdev, disk);
+		holder->linked = false;
+	}
+out_unlock:
+	up_write(&disk->lookup_sem);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(bd_register_pending_holders);
 
 /**
  * bd_unlink_disk_holder - destroy symlinks created by bd_link_disk_holder()
@@ -1373,20 +1436,19 @@ void bd_unlink_disk_holder(struct block_device *bdev, struct gendisk *disk)
 {
 	struct bd_holder_disk *holder;
 
-	mutex_lock(&bdev->bd_mutex);
+	down_write(&disk->lookup_sem);
 
 	holder = bd_find_holder_disk(bdev, disk);
 
 	if (!WARN_ON_ONCE(holder == NULL) && !--holder->refcnt) {
-		del_symlink(disk->slave_dir, &part_to_dev(bdev->bd_part)->kobj);
-		del_symlink(bdev->bd_part->holder_dir,
-			    &disk_to_dev(disk)->kobj);
+		if (holder->linked)
+			__unlink_disk_holder(bdev, disk);
 		kobject_put(bdev->bd_part->holder_dir);
 		list_del_init(&holder->list);
 		kfree(holder);
 	}
 
-	mutex_unlock(&bdev->bd_mutex);
+	up_write(&disk->lookup_sem);
 }
 EXPORT_SYMBOL_GPL(bd_unlink_disk_holder);
 #endif

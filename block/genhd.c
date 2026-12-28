@@ -648,6 +648,13 @@ static void register_disk(struct device *parent, struct gendisk *disk,
 	disk->part0.holder_dir = kobject_create_and_add("holders", &ddev->kobj);
 	disk->slave_dir = kobject_create_and_add("slaves", &ddev->kobj);
 
+	if (disk->part0.holder_dir && disk->slave_dir) {
+		err = bd_register_pending_holders(disk);
+		if (err)
+			pr_err("block: failed to register holders for %s: %d\n",
+			       disk->disk_name, err);
+	}
+
 	if (disk->flags & GENHD_FL_HIDDEN)
 		return;
 
@@ -845,6 +852,7 @@ void del_gendisk(struct gendisk *disk)
 
 	kobject_put(disk->part0.holder_dir);
 	kobject_put(disk->slave_dir);
+	disk->slave_dir = NULL;
 
 	part_stat_set_all(&disk->part0, 0);
 	disk->part0.stamp = 0;
@@ -1531,6 +1539,7 @@ struct gendisk *__alloc_disk_node(int minors, int node_id)
 		}
 
 		disk->minors = minors;
+		INIT_LIST_HEAD(&disk->slave_bdevs);
 		rand_initialize_disk(disk);
 		disk_to_dev(disk)->class = &block_class;
 		disk_to_dev(disk)->type = &disk_type;
